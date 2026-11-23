@@ -4,6 +4,7 @@ import time
 
 from telegram._update import Update
 from telegram.constants import ChatType, ChatMemberStatus, ParseMode
+from telegram.error import ChatMigrated
 from telegram.ext import ApplicationBuilder, ChatMemberHandler, MessageHandler, ContextTypes
 
 from gdo.base.Application import Application
@@ -22,6 +23,23 @@ from gdo.telegram.connector.TelegramThread import TelegramThread
 class Telegram(Connector):
     _application: any
     _thread: TelegramThread
+
+    def migrate_group_id(self, old_id, new_id):
+        """Keep the existing channel and its settings when Telegram changes its ID."""
+        old_id, new_id = str(old_id), str(new_id)
+        old = self._server.get_channel_by_name(old_id)
+        new = self._server.get_channel_by_name(new_id)
+        if not old:
+            return False
+        if new and new.get_id() != old.get_id():
+            Logger.warning('Telegram group ID migration conflict; manual reconciliation required.')
+            return False
+        old.save_val('chan_name', new_id)
+        if self._server._channels.get(old_id) is old:
+            self._server._channels.pop(old_id)
+            self._server._channels[new_id] = old
+        Logger.message('Fixed a Telegram group ID after migration.')
+        return True
 
     def render_user_connect_help(self) -> str:
         dog = module_config_value('telegram', 'telegram_user_name')
@@ -145,6 +163,12 @@ class Telegram(Connector):
             Application.tick()
             Application.mode(Mode.render_telegram)
             chat = msg.chat
+            if msg.migrate_to_chat_id:
+                self.migrate_group_id(chat.id, msg.migrate_to_chat_id)
+                return
+            if msg.migrate_from_chat_id:
+                self.migrate_group_id(msg.migrate_from_chat_id, chat.id)
+                return
             await self.get_or_create_dog(chat._bot)
             usr = msg.from_user
             if usr is None:
@@ -213,7 +237,11 @@ class Telegram(Connector):
         for chunk in chunks:
             if reply_name:
                 chunk = f"{reply_name}: {chunk}"
-            await self._application.bot.send_message(chat_id=int(chat_id), parse_mode=ParseMode.HTML, text=chunk)
+            try:
+                await self._application.bot.send_message(chat_id=int(chat_id), parse_mode=ParseMode.HTML, text=chunk)
+            except ChatMigrated as error:
+                self.migrate_group_id(chat_id, error.new_chat_id)
+                raise
 
     async def send_image_to_chat(self, chat_id: str, file: GDO_File, caption: str = ''):
         if not file.is_image():
