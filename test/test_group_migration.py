@@ -7,6 +7,11 @@ from gdo.telegram.connector.Telegram import Telegram
 
 
 class GroupMigrationTest(unittest.IsolatedAsyncioTestCase):
+    async def test_send_without_application_reports_disconnected(self):
+        connector = Telegram()
+        with self.assertRaisesRegex(RuntimeError, 'Telegram is disconnected'):
+            await connector.send_to_chat('123', 'test', None)
+
     async def test_send_migrates_without_retry(self):
         connector = Telegram()
         old = MagicMock()

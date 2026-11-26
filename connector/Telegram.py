@@ -24,6 +24,12 @@ class Telegram(Connector):
     _application: any
     _thread: TelegramThread
 
+    def _require_application(self):
+        application = getattr(self, '_application', None)
+        if application is None:
+            raise RuntimeError('Telegram is disconnected; no message was sent.')
+        return application
+
     def migrate_group_id(self, old_id, new_id):
         """Keep the existing channel and its settings when Telegram changes its ID."""
         old_id, new_id = str(old_id), str(new_id)
@@ -228,6 +234,7 @@ class Telegram(Connector):
         await self.send_to_chat(user.get_name(), text, message._env_reply_to)
 
     async def send_to_chat(self, chat_id: str, text: str, reply_to: 'GDO_User'):
+        application = self._require_application()
         # IPC and scheduled output originate from the internal System account.
         # It is a routing identity, not a conversational participant, so do
         # not expose its technical name as a Telegram reply prefix.
@@ -238,16 +245,17 @@ class Telegram(Connector):
             if reply_name:
                 chunk = f"{reply_name}: {chunk}"
             try:
-                await self._application.bot.send_message(chat_id=int(chat_id), parse_mode=ParseMode.HTML, text=chunk)
+                await application.bot.send_message(chat_id=int(chat_id), parse_mode=ParseMode.HTML, text=chunk)
             except ChatMigrated as error:
                 self.migrate_group_id(chat_id, error.new_chat_id)
                 raise
 
     async def send_image_to_chat(self, chat_id: str, file: GDO_File, caption: str = ''):
+        application = self._require_application()
         if not file.is_image():
             raise ValueError('Only image files can be sent through Telegram.')
         with open(file.get_path(), 'rb') as handle:
-            await self._application.bot.send_photo(chat_id=int(chat_id), photo=handle,
+            await application.bot.send_photo(chat_id=int(chat_id), photo=handle,
                                                    caption=caption or None, parse_mode=ParseMode.HTML)
 
     async def get_or_create_dog(self, bot) -> GDO_User:
