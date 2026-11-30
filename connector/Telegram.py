@@ -1,4 +1,7 @@
 import asyncio
+import json
+import os
+import sys
 from pathlib import Path
 import time
 
@@ -160,6 +163,55 @@ class Telegram(Connector):
         except Exception as ex:
             Logger.exception(ex)
 
+    async def handle_private_reply(self, update, context):
+        script = os.environ.get("PYGDO_TELEGRAM_REPLY_SCRIPT")
+        owner = os.environ.get("PYGDO_TELEGRAM_REPLY_USER_ID")
+        msg = update.message
+        if not script or not owner or not msg or update.edited_message:
+            return False
+        if (msg.chat.type != ChatType.PRIVATE or not msg.from_user or msg.sender_chat
+                or str(msg.from_user.id) != owner or msg.chat.id != msg.from_user.id
+                or not msg.reply_to_message or not msg.text or msg.forward_origin):
+            return False
+        path = Path(script)
+        if not path.is_absolute() or not path.is_file():
+            return False
+        payload = dict(sender_id=msg.from_user.id, chat_id=msg.chat.id, chat_type="private",
+                       text=msg.text, reply_to_message_id=msg.reply_to_message.message_id,
+                       forwarded=False, edited=False)
+        process = None
+        try:
+            process = await asyncio.create_subprocess_exec(
+                sys.executable, str(path), stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            output, _ = await asyncio.wait_for(process.communicate(json.dumps(payload).encode()), 3)
+            result = json.loads(output) if process.returncode == 0 else None
+        except (OSError, ValueError, asyncio.TimeoutError):
+            Logger.error("Private Telegram reply bridge unavailable")
+            return False
+        finally:
+            if process is not None and process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.wait()
+
+        if not isinstance(result, dict) or result.get("handled") is not True:
+            return False
+        if result.get("kind") == "callback_approval":
+            answer = ("Rückruf freigegeben; er wird nacheinander über die freie Telefonleitung ausgeführt."
+                      if result.get("approved") else "Rückruf abgelehnt; es wird nicht angerufen.")
+        elif result.get("reason") == "approval_word":
+            answer = "Für diesen Rückruf bitte genau FREIGEBEN oder ABLEHNEN antworten."
+        else:
+            answer = ("Deine Antwort ist für das laufende Telefonat hinterlegt."
+                      if result.get("accepted") else
+                      "Diese Telefonanfrage ist nicht mehr offen oder die Antwort ist zu lang. "
+                      "Bitte die Rückfrage in einem neuen Gespräch erneut stellen.")
+        await context.bot.send_message(chat_id=msg.chat.id, text=answer)
+        return True
+
     async def handle_telegram_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         msg = update.edited_message or update.message
         if not msg:
@@ -177,6 +229,8 @@ class Telegram(Connector):
                 return
             await self.get_or_create_dog(chat._bot)
             usr = msg.from_user
+            if await self.handle_private_reply(update, context):
+                return
             if usr is None:
                 return  # A channel-origin message has no verified user sender.
             displayname = self.user_displayname(usr)
@@ -197,6 +251,8 @@ class Telegram(Connector):
                 return
             Logger.debug(f"Telegram: {usr.username} >> {text}")
             message = Message(text, Mode.render_telegram)
+            message._telegram_origin = dict(bot_id=context.bot.id, chat_id=chat.id,
+                                            message_id=msg.message_id, update_id=update.update_id)
             message.env_server(self._server)
             message.env_user(user, True)
             # Anonymous admin/channel messages can carry Telegram's synthetic
