@@ -19,8 +19,9 @@ class TelegramMessageAuthTest(unittest.IsolatedAsyncioTestCase):
                 sender = SimpleNamespace(id=sender_id, username='Alice', full_name='Alice')
                 chat = SimpleNamespace(type='private', _bot=MagicMock(), id=123)
                 raw = SimpleNamespace(chat=chat, from_user=sender, sender_chat=sender_chat,
-                                      photo=[], document=None, text='hello')
-                update = SimpleNamespace(edited_message=None, message=raw)
+                                      photo=[], document=None, text='hello', message_id=41,
+                                      migrate_to_chat_id=None, migrate_from_chat_id=None, reply_to_message=None)
+                update = SimpleNamespace(edited_message=None, message=raw, update_id=42)
                 message = MagicMock()
                 message.execute = AsyncMock()
                 with patch('gdo.telegram.connector.Telegram.Message', return_value=message), \
@@ -29,6 +30,8 @@ class TelegramMessageAuthTest(unittest.IsolatedAsyncioTestCase):
                         patch('gdo.telegram.connector.Telegram.Application.set_current_user'), \
                         patch('gdo.telegram.connector.Telegram.Logger.debug'):
                     await connector.handle_telegram_message(update, MagicMock())
+                self.assertEqual(message._telegram_origin["message_id"], 41)
+                self.assertEqual(message._telegram_origin["update_id"], 42)
                 message.platform_identity.assert_called_once_with(sender_id, trusted=sender_chat is None)
                 message.execute.assert_awaited_once()
 
@@ -36,8 +39,9 @@ class TelegramMessageAuthTest(unittest.IsolatedAsyncioTestCase):
         connector = Telegram()
         connector.get_or_create_dog = AsyncMock()
         connector._server = MagicMock()
-        raw = SimpleNamespace(chat=SimpleNamespace(_bot=MagicMock()), from_user=None)
+        raw = SimpleNamespace(chat=SimpleNamespace(_bot=MagicMock()), from_user=None,
+                              migrate_to_chat_id=None, migrate_from_chat_id=None)
         with patch('gdo.telegram.connector.Telegram.Application.tick'), \
                 patch('gdo.telegram.connector.Telegram.Application.mode'):
-            await connector.handle_telegram_message(SimpleNamespace(edited_message=None, message=raw), MagicMock())
+            await connector.handle_telegram_message(SimpleNamespace(edited_message=None, message=raw, update_id=42), MagicMock())
         connector._server.get_or_create_user.assert_not_called()
