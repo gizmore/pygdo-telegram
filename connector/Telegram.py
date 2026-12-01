@@ -2,6 +2,7 @@ import asyncio
 from pathlib import Path
 import time
 
+from telegram import ReplyParameters
 from telegram._update import Update
 from telegram.constants import ChatType, ChatMemberStatus, ParseMode
 from telegram.error import ChatMigrated
@@ -175,10 +176,21 @@ class Telegram(Connector):
             if msg.migrate_from_chat_id:
                 self.migrate_group_id(msg.migrate_from_chat_id, chat.id)
                 return
-            await self.get_or_create_dog(chat._bot)
             usr = msg.from_user
             if usr is None:
                 return  # A channel-origin message has no verified user sender.
+            if msg.text is not None and msg.text.strip().casefold() == 'triggers':
+                # This discovery query never reaches Dog command parsing or the AI.
+                if update.message is msg and not usr.is_bot and msg.sender_chat is None:
+                    channel = (self._server.get_or_create_channel(str(chat.id), chat.title)
+                               if self.is_channel_chat(chat.type) else None)
+                    trigger = channel.get_trigger() if channel is not None else self._server.get_trigger()
+                    await context.bot.send_message(
+                        chat_id=chat.id, text=f'{context.bot.first_name}: {trigger}',
+                        reply_parameters=ReplyParameters(message_id=msg.message_id),
+                    )
+                return
+            await self.get_or_create_dog(chat._bot)
             displayname = self.user_displayname(usr)
             user = await self._server.get_or_create_user(str(usr.id), displayname)
             # Existing Telegram accounts used to fall back to their numeric
