@@ -179,17 +179,6 @@ class Telegram(Connector):
             usr = msg.from_user
             if usr is None:
                 return  # A channel-origin message has no verified user sender.
-            if msg.text is not None and msg.text.strip().casefold() == 'triggers':
-                # This discovery query never reaches Dog command parsing or the AI.
-                if update.message is msg and not usr.is_bot and msg.sender_chat is None:
-                    channel = (self._server.get_or_create_channel(str(chat.id), chat.title)
-                               if self.is_channel_chat(chat.type) else None)
-                    trigger = channel.get_trigger() if channel is not None else self._server.get_trigger()
-                    await context.bot.send_message(
-                        chat_id=chat.id, text=f'{context.bot.first_name}: {trigger}',
-                        reply_parameters=ReplyParameters(message_id=msg.message_id),
-                    )
-                return
             await self.get_or_create_dog(chat._bot)
             displayname = self.user_displayname(usr)
             user = await self._server.get_or_create_user(str(usr.id), displayname)
@@ -214,6 +203,14 @@ class Telegram(Connector):
             # Anonymous admin/channel messages can carry Telegram's synthetic
             # sender; never treat them as an authenticated user identity.
             message.platform_identity(usr.id, trusted=msg.sender_chat is None)
+            async def reply_with_trigger(trigger):
+                await context.bot.send_message(
+                    chat_id=chat.id, text=f'{context.bot.first_name}: {trigger}',
+                    reply_parameters=ReplyParameters(message_id=msg.message_id),
+                )
+
+            message.trigger_discovery(update.message is msg and not usr.is_bot and msg.sender_chat is None,
+                                      reply_with_trigger)
             channel = None
             if self.is_channel_chat(chat.type):
                 channel = self._server.get_or_create_channel(str(chat.id), chat.title)
@@ -221,9 +218,10 @@ class Telegram(Connector):
             # Telegram does not supply a full member snapshot to ordinary
             # bots, but every received message is authoritative evidence that
             # this user is presently reachable through this connector.
-            await self._server.on_user_joined(user, channel)
-            if channel:
-                await channel.on_user_joined(user)
+            if not Message.is_trigger_query(text):
+                await self._server.on_user_joined(user, channel)
+                if channel:
+                    await channel.on_user_joined(user)
             await message.execute()
 
         except Exception as ex:

@@ -19,21 +19,35 @@ class TelegramMessageAuthTest(unittest.IsolatedAsyncioTestCase):
                 connector.get_or_create_dog = AsyncMock()
                 connector._server = MagicMock()
                 connector._server.get_trigger.return_value = '.'
-                connector._server.get_or_create_channel.return_value.get_trigger.return_value = '!'
-                chat = SimpleNamespace(type=chat_type, id=123, title='Testing')
-                raw = SimpleNamespace(chat=chat, from_user=SimpleNamespace(is_bot=is_bot),
+                channel = connector._server.get_or_create_channel.return_value
+                channel.get_trigger.return_value = '!'
+                channel.on_user_joined = AsyncMock()
+                user = MagicMock()
+                user.get_setting_value.return_value = False
+                connector._server.get_or_create_user = AsyncMock(return_value=user)
+                connector._server.on_user_joined = AsyncMock()
+                chat = SimpleNamespace(type=chat_type, id=123, title='Testing', _bot=object())
+                sender = SimpleNamespace(id=12, username='Alice', is_bot=is_bot)
+                raw = SimpleNamespace(chat=chat, from_user=sender, photo=[], document=None,
                                       sender_chat=sender_chat, text=' TrIgGeRs ', message_id=42,
                                       migrate_to_chat_id=None, migrate_from_chat_id=None)
                 update = SimpleNamespace(edited_message=raw if edited else None,
                                          message=None if edited else raw)
                 send = AsyncMock()
                 context = SimpleNamespace(bot=SimpleNamespace(first_name='Dog', send_message=send))
-                with patch('gdo.telegram.connector.Telegram.Message') as dispatch, \
-                        patch('gdo.telegram.connector.Telegram.Application.tick'), \
-                        patch('gdo.telegram.connector.Telegram.Application.mode'):
+                with patch('gdo.base.Application.Application.EVENTS', create=True) as events, \
+                        patch('gdo.core.GDO_Session.GDO_Session.for_user'), \
+                        patch('gdo.base.Application.Application.tick'), \
+                        patch('gdo.base.Application.Application.mode'), \
+                        patch('gdo.base.Application.Application.get_mode'), \
+                        patch('gdo.base.Application.Application.fresh_page'), \
+                        patch('gdo.base.Application.Application.set_current_user'), \
+                        patch('gdo.telegram.connector.Telegram.Logger.debug'):
+                    events.publish = AsyncMock()
                     await connector.handle_telegram_message(update, context)
-                dispatch.assert_not_called()
-                connector.get_or_create_dog.assert_not_awaited()
+                    events.publish.assert_not_awaited()
+                connector._server.on_user_joined.assert_not_awaited()
+                channel.on_user_joined.assert_not_awaited()
                 if expected is None:
                     send.assert_not_awaited()
                 else:
@@ -52,7 +66,7 @@ class TelegramMessageAuthTest(unittest.IsolatedAsyncioTestCase):
                 user.get_displayname.return_value = 'Alice'
                 connector._server.get_or_create_user = AsyncMock(return_value=user)
                 connector._server.on_user_joined = AsyncMock()
-                sender = SimpleNamespace(id=sender_id, username='Alice', full_name='Alice')
+                sender = SimpleNamespace(id=sender_id, username='Alice', full_name='Alice', is_bot=False)
                 chat = SimpleNamespace(type='private', _bot=MagicMock(), id=123)
                 raw = SimpleNamespace(chat=chat, from_user=sender, sender_chat=sender_chat,
                                       photo=[], document=None, text='show me triggers',
