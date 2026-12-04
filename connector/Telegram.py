@@ -196,7 +196,6 @@ class Telegram(Connector):
                 text = self.text_or_none(msg.text)
             if text is None:
                 return
-            Logger.debug(f"Telegram: {usr.username} >> {text}")
             message = Message(text, Mode.render_telegram)
             message.env_server(self._server)
             message.env_user(user, True)
@@ -204,10 +203,13 @@ class Telegram(Connector):
             # sender; never treat them as an authenticated user identity.
             message.platform_identity(usr.id, trusted=msg.sender_chat is None)
             async def reply_with_trigger(trigger):
-                await context.bot.send_message(
-                    chat_id=chat.id, text=f'{context.bot.first_name}: {trigger}',
-                    reply_parameters=ReplyParameters(message_id=msg.message_id),
-                )
+                async def send():
+                    await context.bot.send_message(
+                        chat_id=chat.id, text=f'{context.bot.first_name}: {trigger}',
+                        reply_parameters=ReplyParameters(message_id=msg.message_id),
+                    )
+                scope = 'channel' if self.is_channel_chat(chat.type) else 'direct'
+                await self._send_message_flow(scope, send, event='trigger_reply', layer='adapter')
 
             message.trigger_discovery(update.message is msg and not usr.is_bot and msg.sender_chat is None,
                                       reply_with_trigger)
@@ -231,7 +233,6 @@ class Telegram(Connector):
     async def gdo_send_to_channel(self, message: Message):
         text = message._result
         channel = message._env_channel
-        Logger.debug(f"{channel.render_name()} << {text}")
         # prefix = f'{message._env_user.render_name()}: ' if not message._thread_user else ''
         # text = f"{prefix}{text}"
         reply_to = message._env_reply_to if message.wants_sender_prefix() else None
@@ -240,7 +241,6 @@ class Telegram(Connector):
     async def gdo_send_to_user(self, message: Message, notice: bool=False):
         text = message._result
         user = message._env_user
-        Logger.debug(f"{user.render_name()} << {text}")
         await self.send_to_chat(user.get_name(), text, message._env_reply_to)
 
     async def send_to_chat(self, chat_id: str, text: str, reply_to: 'GDO_User'):
