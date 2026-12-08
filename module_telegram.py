@@ -50,7 +50,7 @@ class module_telegram(GDO_Module):
     def cfg_image_max_bytes(self) -> int:
         return self.get_config_value('telegram_image_max_bytes')
 
-    def gdo_init(self):
+    def gdo_init_gdts(self):
         Connector.register(Telegram, True)
 
     async def gdo_install(self):
